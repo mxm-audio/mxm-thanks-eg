@@ -14,11 +14,11 @@ use std::collections::HashMap;
 
 use egui::Ui;
 use mxm_thanks_eg_dsp::Target;
-use mxm_ui::control::{Size, Wave};
+use mxm_ui::control::{MOD_TRIGGER_GAP, Size, Wave};
 use mxm_ui::paging::Category;
-use mxm_ui::space::SPACE_3;
+use mxm_ui::space::{SPACE_2, SPACE_3, SPACE_4};
 use mxm_ui::theme::Tokens;
-use mxm_ui::tree::{self, Height, Kind, Node, leaf, pad, stack};
+use mxm_ui::tree::{self, Height, Kind, Node, leaf, pad, row_gap, stack};
 use nice_plug::prelude::ParamSetter;
 
 use super::binding::{self, Bound, ErasedParam, StepLaw};
@@ -191,6 +191,10 @@ pub enum Leaf {
     Model,
     /// A target's routes, by its index in `Target::ALL`.
     Routes(usize),
+    /// A tucked `+` trigger beside a toggle, switch or selector, by target index.
+    ModTrigger(usize),
+    /// A compact `<panel>+` chip for a target with no dedicated control on its card.
+    ModChip(usize),
 }
 
 /// The LFO shapes, in `LfoShapeChoice`'s order, drawn rather than named (design system §7.3).
@@ -321,16 +325,82 @@ fn routes(ui: &Ui, p: &ThanksEgParams, target: Target) -> Node<Leaf> {
     )
 }
 
-/// Every route stack of `card`, `SPACE_3` below what precedes them.
+/// Active route stacks of `card`, `SPACE_3` below what precedes them; unrouted targets take zero
+/// vertical space because their `+` triggers live on their controls (or the card's compact strip).
 fn stacks(ui: &Ui, p: &ThanksEgParams, card: Card) -> Vec<Node<Leaf>> {
     card.targets()
         .iter()
+        .filter(|target| !route_rows::routes_on(&p.routes, **target).is_empty())
         .enumerate()
         .map(|(n, target)| {
             let stack = routes(ui, p, *target);
             if n == 0 { pad(SPACE_3, stack) } else { stack }
         })
         .collect()
+}
+
+/// Compact wrapping strip of `<panel>+` chips for modulation targets that have no dedicated
+/// control on `card`.
+fn orphan_strip(targets: &[Target]) -> Node<Leaf> {
+    Node::Wrap {
+        gap: SPACE_4,
+        row_gap: SPACE_2,
+        children: targets
+            .iter()
+            .map(|&target| {
+                leaf(
+                    Leaf::ModChip(route_rows::index_of(target)),
+                    Kind::ModChip {
+                        label: route_rows::panel_name(target).to_owned(),
+                    },
+                )
+            })
+            .collect(),
+    }
+}
+
+/// A toggle, switch or selector paired with its tucked `+` modulation trigger.
+fn with_trigger(control: Node<Leaf>, target: Target) -> Node<Leaf> {
+    row_gap(
+        MOD_TRIGGER_GAP,
+        vec![
+            control,
+            leaf(
+                Leaf::ModTrigger(route_rows::index_of(target)),
+                Kind::ModTrigger,
+            ),
+        ],
+    )
+}
+
+/// The modulation target whose tucked `+` lives on knob `id`, if any.
+fn knob_target(id: &str) -> Option<Target> {
+    match id {
+        "frequency" => Some(Target::Pitch),
+        "harmonics" => Some(Target::Harmonics),
+        "timbre" => Some(Target::Timbre),
+        "morph" => Some(Target::Morph),
+        "decay" => Some(Target::GateDecay),
+        "colour" => Some(Target::Colour),
+        "aux" => Some(Target::Aux),
+        "lfo1_rate" => Some(Target::Lfo1Rate),
+        "lfo2_rate" => Some(Target::Lfo2Rate),
+        "lfo3_rate" => Some(Target::Lfo3Rate),
+        _ => None,
+    }
+}
+
+/// The modulation target whose tucked `+` lives on vertical fader `id`, if any.
+fn fader_target(id: &str) -> Option<Target> {
+    match id {
+        "env1_attack" => Some(Target::Envelope1Rise),
+        "env1_decay" => Some(Target::Envelope1Fall),
+        "env2_attack" => Some(Target::Envelope2Rise),
+        "env2_decay" => Some(Target::Envelope2Fall),
+        "env3_attack" => Some(Target::Envelope3Rise),
+        "env3_decay" => Some(Target::Envelope3Fall),
+        _ => None,
+    }
 }
 
 /// A card's body, as a tree, from the parameters.
@@ -342,11 +412,13 @@ pub fn card(ui: &Ui, card: Card, p: &ThanksEgParams) -> Node<Leaf> {
         // sliders"*), then the curve, what drives it and Cycle.
         Card::Envelope(n) => {
             let ids = ENVELOPE_IDS[n];
+            let targets = ENVELOPE_TARGETS[n];
             vec![
                 faders(ui, p, &ids[..4]),
                 knobs(ui, p, &[ids[4]]),
                 switch(p, ids[6]),
-                toggle(p, ids[5]),
+                with_trigger(toggle(p, ids[5]), targets[3]),
+                orphan_strip(&[targets[2], targets[4], targets[5]]),
             ]
         }
         // Rate, its quarter note straight after it and then Fade, one flat row (the conventions'
@@ -378,14 +450,17 @@ pub fn card(ui: &Ui, card: Card, p: &ThanksEgParams) -> Node<Leaf> {
             ]
         }
         Card::Engine => vec![
-            leaf(
-                Leaf::Model,
-                Kind::Selector {
-                    label: MODEL_LABEL.to_owned(),
-                    options: ENGINE_NAMES.iter().map(|name| (*name).to_owned()).collect(),
-                    caption: false,
-                    width: None,
-                },
+            with_trigger(
+                leaf(
+                    Leaf::Model,
+                    Kind::Selector {
+                        label: MODEL_LABEL.to_owned(),
+                        options: ENGINE_NAMES.iter().map(|name| (*name).to_owned()).collect(),
+                        caption: false,
+                        width: None,
+                    },
+                ),
+                Target::Model,
             ),
             knobs(ui, p, &["frequency", "fine"]),
         ],
@@ -395,11 +470,26 @@ pub fn card(ui: &Ui, card: Card, p: &ThanksEgParams) -> Node<Leaf> {
             p,
             &["fm_amount", "timbre_amount", "morph_amount"],
         )],
-        Card::Gate => vec![knobs(ui, p, &["decay", "colour"])],
-        Card::Output => vec![knobs(ui, p, &["aux", "spread"])],
+        Card::Gate => vec![
+            knobs(ui, p, &["decay", "colour"]),
+            orphan_strip(&[Target::Level]),
+        ],
+        Card::Output => vec![
+            knobs(ui, p, &["aux", "spread"]),
+            orphan_strip(&[Target::Pan, Target::Amplitude]),
+        ],
     };
     body.extend(stacks(ui, p, card));
-    stack(body)
+    let route_floor = card
+        .targets()
+        .iter()
+        .map(|&target| route_rows::min_width(ui, &p.routes, target))
+        .fold(0.0_f32, f32::max);
+    if route_floor > 0.0 {
+        tree::reserve(stack(body), vec![Node::Space(egui::vec2(route_floor, 0.0))])
+    } else {
+        stack(body)
+    }
 }
 
 /// Everything a leaf draws with: the parameters and their host, the tempo in force and the text
@@ -432,6 +522,11 @@ pub fn paint(ui: &mut Ui, tokens: &Tokens, leaf: &Leaf, rect: egui::Rect, live: 
                 ),
                 None => bound.knob(ui, tokens, setter, STANDARD, rect.width(), live.entries),
             }
+            if live.entries.get(id).and_then(Option::as_ref).is_none()
+                && let Some(target) = knob_target(id)
+            {
+                route_rows::trigger_on_knob(ui, tokens, rect, STANDARD, &p.routes, target, setter);
+            }
         }
         Leaf::Fader(id) => {
             let bound = binding_for(id, p);
@@ -444,6 +539,11 @@ pub fn paint(ui: &mut Ui, tokens: &Tokens, leaf: &Leaf, rect: egui::Rect, live: 
                 rect.width(),
                 mxm_ui::control::FADER_HEIGHT,
             );
+            if live.entries.get(id).and_then(Option::as_ref).is_none()
+                && let Some(target) = fader_target(id)
+            {
+                route_rows::trigger_on_fader(ui, tokens, rect, &p.routes, target, setter);
+            }
         }
         // Each cell as wide as the longest option and no wider (design system §7.3).
         Leaf::Switch(id) => {
@@ -499,6 +599,12 @@ pub fn paint(ui: &mut Ui, tokens: &Tokens, leaf: &Leaf, rect: egui::Rect, live: 
             setter,
             live.entries,
         ),
+        Leaf::ModTrigger(target) => {
+            route_rows::trigger_at_bottom(ui, tokens, rect, &p.routes, Target::ALL[target], setter);
+        }
+        Leaf::ModChip(target) => {
+            route_rows::chip(ui, tokens, &p.routes, Target::ALL[target], setter);
+        }
     }
 }
 

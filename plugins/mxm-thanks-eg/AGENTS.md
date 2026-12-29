@@ -131,15 +131,19 @@ every parameter's binding), `editor/route_rows.rs` (the slots as rows), `editor/
   drops what its card says (`cards::panel_of`: an envelope's faders read A, D, S, R), the
   parameter's name stays the host's, the tooltip's and the accessibility tree's.
 - **A route slot is a row on the card of its target** (`Card::targets`: each of the 32 on one card,
-  the card of what it moves; `every_target_has_its_routes_on_exactly_one_card`), the drum machine's
-  shape: the target's line offers `‹ modulate ›`; a choice takes a free slot in one bracketed
+  the card of what it moves): adding a source lives on each modulatable control's tucked bare `+`
+  trigger (`route_rows::trigger_on_knob`, `trigger_on_fader`, `trigger_at_bottom`) or, for targets
+  without a control on their card (*Level*, *Pan*, *Amplitude*, envelope *Time/Trigger/Input*), a
+  compact wrap strip (`route_rows::chip`). Choosing a source takes a free slot in one bracketed
   gesture, one this target had first, so a source removed and added back keeps its depth, else
-  `Routes::first_free`, a depth left from another target zeroed (`route_rows::add`). A row is the
+  `Routes::first_free`, a depth left from another target zeroed (`route_rows::add`), and reveals
+  the target's bordered group (title-only header + rows) at the bottom of the card. A row is the
   amount, painted as its source, and a remove that switches the source off, one write
-  (`route_rows::remove`). **A slot not in use is on no card.** With all sixteen in use every line
-  reads `route_rows::FULL`, disabled, and offers nothing. **`‹ modulate ›` is a cursor stop** under
-  a key of its own (`route_rows::modulate_key`, `mxm_ui::navigation::at`): MENU opens its list,
-  ↑ ↓ and Enter pick; the cursor's coverage lists it while it offers a source.
+  (`route_rows::remove`). **An unrouted target takes zero vertical space** while its card reserves
+  `route_rows::min_width`. **A slot not in use is on no card.** Once all sixteen slots are in use
+  every `+` trigger is disabled. **Each `+` is a cursor stop** under `route_rows::modulate_key`
+  (`mxm_ui::navigation::at`) while it offers a source: arrows reach it, OPEN (`Enter`) or MENU
+  opens its list with the first source focused, ↑ ↓ and Enter pick.
 - **The engine picker** is the caret selector grouped by bank (`selector_grouped`); its hover says
   what the chosen engine sounds like (`cards::engine_sound`), in the player's words.
 - **It opens on one page with every card**: `REFERENCE` is the budget hugged
